@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Attendance System</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <h1>Student Attendance System</h1>
+        <p>A simple attendance tracker</p>
+
+        <div class="nav">
+            <button onclick="show('dashboard')" class="active">Dashboard</button>
+            <button onclick="show('mark')">Mark Attendance</button>
+            <button onclick="show('students')">Students</button>
+            <button onclick="show('report')">Report</button>
+        </div>
+
+        
+        <div id="dashboard" class="section active">
+            <h2>Today's Summary</h2>
+            <div id="stats"></div>
+            <h3>Attendance Overview</h3>
+            <div id="chart"></div>
+        </div>
+
+        
+        <div id="mark" class="section">
+            <h2>Mark Attendance</h2>
+            <input type="date" id="attendanceDate">
+            <table border="1">
+                <thead>
+                    <tr>
+                        <th>Roll</th><th>Name</th><th>Class</th><th>Status</th>
+                    </tr>
+                </thead>
+                <tbody id="attendanceTable"></tbody>
+            </table>
+        </div>
+
+        
+        <div id="students" class="section">
+            <h2>Add Student</h2>
+            <input type="text" id="name" placeholder="Name">
+            <input type="text" id="roll" placeholder="Roll No">
+            <input type="text" id="cls" placeholder="Class">
+            <button onclick="addStudent()">Add</button>
+
+            <h3>All Students</h3>
+            <table border="1">
+                <thead><tr><th>Roll</th><th>Name</th><th>Class</th></tr></thead>
+                <tbody id="studentList"></tbody>
+            </table>
+        </div>
+
+        
+        <div id="report" class="section">
+            <h2>Attendance Report</h2>
+            <table border="1">
+                <thead>
+                    <tr>
+                        <th>Name</th><th>Roll</th><th>Present</th><th>Total</th><th>%</th>
+                    </tr>
+                </thead>
+                <tbody id="reportTable"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        let students = [];
+        let attendance = [];
+
+        document.getElementById('attendanceDate').valueAsDate = new Date();
+
+        function show(section) {
+            document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+            document.querySelectorAll('.nav button').forEach(b => b.classList.remove('active'));
+            document.getElementById(section).classList.add('active');
+            event.target.classList.add('active');
+
+            if (section === 'dashboard') loadDashboard();
+            if (section === 'mark') loadMarkTable();
+            if (section === 'students') loadStudents();
+            if (section === 'report') loadReport();
+        }
+
+        async function loadDashboard() {
+            const res = await fetch('/stats');
+            const s = await res.json();
+            document.getElementById('stats').innerHTML = `
+                <p>Total Students: <strong>${s.total_students}</strong></p>
+                <p>Present Today: <strong>${s.present_today}</strong> | Absent: <strong>${s.absent_today}</strong></p>
+                <p>Average Attendance: <strong>${s.avg_attendance}%</strong></p>
+            `;
+            drawChart();
+        }
+
+        function drawChart() {
+            let html = '';
+            students.forEach(stu => {
+                const recs = attendance.filter(a => a.student_id === stu.id);
+                const present = recs.filter(a => a.status === 'present').length;
+                const percent = recs.length ? Math.round(present / recs.length * 100) : 0;
+                html += `<p>${stu.name}: ${'█'.repeat(Math.round(percent/10))} ${percent}%</p>`;
+            });
+            document.getElementById('chart').innerHTML = html || '<p>No data yet</p>';
+        }
+
+        async function loadMarkTable() {
+            const date = document.getElementById('attendanceDate').value;
+            const res = await fetch(`/attendance/${date}`);
+            attendance = await res.json();
+
+            let rows = '';
+            students.forEach(s => {
+                const rec = attendance.find(a => a.student_id === s.id);
+                const status = rec ? rec.status : '';
+                rows += `<tr>
+                    <td>${s.roll_no}</td>
+                    <td>${s.name}</td>
+                    <td>${s.class}</td>
+                    <td>
+                        <button onclick="mark(${s.id},'present')" ${status==='present'?'style="background:green;color:white"':''}>P</button>
+                        <button onclick="mark(${s.id},'absent')" ${status==='absent'?'style="background:red;color:white"':''}>A</button>
+                    </td>
+                </tr>`;
+            });
+            document.getElementById('attendanceTable').innerHTML = rows;
+        }
+
+        async function mark(id, status) {
+            const date = document.getElementById('attendanceDate').value;
+            await fetch('/attendance/mark', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({student_id: id, date, status})
+            });
+            loadMarkTable();
+        }
+
+        async function addStudent() {
+            const name = document.getElementById('name').value.trim();
+            const roll = document.getElementById('roll').value.trim();
+            const cls = document.getElementById('cls').value.trim();
+            if (!name || !roll || !cls) return alert("Fill all fields");
+
+            const res = await fetch('/students/add', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({name, roll_no: roll, class: cls})
+            });
+            const newStu = await res.json();
+            students.push(newStu);
+            document.getElementById('name').value = document.getElementById('roll').value = document.getElementById('cls').value = '';
+            loadStudents();
+        }
+
+        function loadStudents() {
+            let rows = '';
+            students.forEach(s => {
+                rows += `<tr><td>${s.roll_no}</td><td>${s.name}</td><td>${s.class}</td></tr>`;
+            });
+            document.getElementById('studentList').innerHTML = rows;
+        }
+
+        function loadReport() {
+            let rows = '';
+            students.forEach(s => {
+                const recs = attendance.filter(a => a.student_id === s.id);
+                const present = recs.filter(a => a.status === 'present').length;
+                const total = recs.length;
+                const percent = total ? (present/total*100).toFixed(1) : 0;
+                rows += `<tr>
+                    <td>${s.name}</td>
+                    <td>${s.roll_no}</td>
+                    <td>${present}</td>
+                    <td>${total}</td>
+                    <td>${percent}%</td>
+                </tr>`;
+            });
+            document.getElementById('reportTable').innerHTML = rows;
+        }
+
+        
+        fetch('/students').then(r => r.json()).then(data => {
+            students = data;
+            loadStudents();
+            loadDashboard();
+        });
+    </script>
+</body>
+</html>
